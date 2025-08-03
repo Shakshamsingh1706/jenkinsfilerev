@@ -1,0 +1,81 @@
+pipeline {
+    agent any
+
+    environment {
+        DOCKERHUB_USER = "shakshamsingh1706"
+        FRONTEND_IMAGE = "${DOCKERHUB_USER}/frontend"
+        BACKEND_IMAGE  = "${DOCKERHUB_USER}/backend"
+        TAG = "${BUILD_NUMBER}"
+    }
+
+    stages {
+        stage('Checkout Code') {
+            steps {
+                git branch: 'main',
+                    url: 'https://github.com/shakshamsingh1706/your-repo.git'
+            }
+        }
+
+        stage('Build Docker Images') {
+            steps {
+                sh '''
+                    echo "🛠 Building Frontend Docker Image..."
+                    docker build -t $FRONTEND_IMAGE:$TAG frontend/
+
+                    echo "🛠 Building Backend Docker Image..."
+                    docker build -t $BACKEND_IMAGE:$TAG backend/
+                '''
+            }
+        }
+
+        stage('DockerHub Login') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-cred', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh '''
+                        echo "🔐 Logging into DockerHub..."
+                        echo $DOCKER_PASS | docker login -u $DOCKER_USER --password-stdin
+                    '''
+                }
+            }
+        }
+
+        stage('Push Docker Images') {
+            steps {
+                sh '''
+                    echo "🚀 Pushing Frontend image..."
+                    docker push $FRONTEND_IMAGE:$TAG
+
+                    echo "🚀 Pushing Backend image..."
+                    docker push $BACKEND_IMAGE:$TAG
+                '''
+            }
+        }
+
+        stage('Update Kubernetes Manifests') {
+            steps {
+                sh '''
+                    echo "📝 Updating image tags in Kubernetes manifests..."
+
+                    sed -i "s|image: $FRONTEND_IMAGE:.*|image: $FRONTEND_IMAGE:$TAG|g" k8s/frontend-deployment.yaml
+                    sed -i "s|image: $BACKEND_IMAGE:.*|image: $BACKEND_IMAGE:$TAG|g" k8s/backend-deployment.yaml
+                '''
+            }
+        }
+
+        stage('Push Updated YAMLs to GitHub') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'github-cred', usernameVariable: 'GIT_USER', passwordVariable: 'GIT_PASS')]) {
+                    sh '''
+                        echo "📤 Committing updated manifests to GitHub..."
+                        git config user.email "ci-bot@example.com"
+                        git config user.name "CI Bot"
+
+                        git add k8s/*.yaml
+                        git commit -m "CI: update image tags to build $TAG" || echo "No changes to commit"
+                        git push https://${GIT_USER}:${GIT_PASS}@github.com/shakshamsingh1706/your-repo.git HEAD:main
+                    '''
+                }
+            }
+        }
+    }
+}
